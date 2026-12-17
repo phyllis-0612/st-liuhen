@@ -1,0 +1,26 @@
+#st-liuhen{--lh-ink:var(--SmartThemeBodyColor,#ecebe2);--lh-tint:color-mix(in srgb,var(--lh-ink) 6%,transparent);--lh-rule:color-mix(in srgb,var(--lh-ink) 18%,transparent);--lh-leaf:color-mix(in srgb,var(--lh-ink) 50%,#31ac96)}
+#st-liuhen [hidden]{display:none!important}
+#st-liuhen .lh-body{font-size:14px;line-height:1.55;color:var(--lh-ink);padding:9px 3px 12px;overflow-wrap:anywhere;text-shadow:none}
+#st-liuhen .lh-body *{box-sizing:border-box;min-width:0}
+#st-liuhen .lh-pill{font-size:12px;margin:0 7px 0 auto;padding:2px 9px;line-height:1.5;border-radius:16px;color:var(--lh-leaf);background:var(--lh-tint)}
+#st-liuhen .lh-line,#st-liuhen label,#st-liuhen .lh-rates{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#st-liuhen .lh-line{margin:7px 0;flex-wrap:wrap}
+#st-liuhen label{cursor:pointer;justify-content:flex-start;line-height:1.55}
+#st-liuhen input[type=checkbox]{margin:0 3px;width:17px;height:17px;flex:none;accent-color:#268675}
+#st-liuhen .lh-body button,#st-liuhen .lh-body select,#st-liuhen .lh-body input[type=number]{display:block;background:var(--lh-tint);color:inherit;text-shadow:none;border:1px solid var(--lh-rule);border-radius:9px;padding:7px 9px;margin:0;font:inherit;min-height:36px;cursor:pointer}
+#st-liuhen .lh-body button:first-child{color:var(--lh-leaf);font-weight:600}
+#st-liuhen .lh-body select,#st-liuhen .lh-rates label,#st-liuhen .lh-body input[type=number]{width:100%}
+#st-liuhen .lh-rates label{display:block;font-size:13px}
+#st-liuhen .lh-body option{background:var(--SmartThemeBlurTintColor,#222);color:var(--lh-ink)}
+#st-liuhen :disabled{opacity:.6}
+#st-liuhen .lh-card{padding:12px;margin:10px 0;border-radius:12px;background:var(--lh-tint);border:1px solid var(--lh-rule)}
+#st-liuhen .lh-metrics{display:flex;flex-wrap:wrap;padding:10px 0;gap:8px;font-size:12px}
+#st-liuhen .lh-metrics>div{flex:1 1 72px}
+#st-liuhen .lh-metrics strong{color:var(--lh-leaf);display:block;font-size:17px;line-height:1.55;font-variant-numeric:tabular-nums}
+#st-liuhen p,#st-liuhen .lh-row{font-size:13px;opacity:.88;margin:5px 0;white-space:pre-wrap}
+#st-liuhen p:empty{display:none}
+#st-liuhen details{border-top:1px solid var(--lh-rule);padding:4px 0}
+#st-liuhen summary{cursor:pointer;padding:6px 0}
+#st-liuhen pre{font:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#st-liuhen [data-id=history]{max-height:200px;overflow:auto}
+#st-liuhen [data-id=notice]{user-select:text}

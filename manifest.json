@@ -1,0 +1,11 @@
+{
+    "display_name": "留痕 · 缓存诊断",
+    "loading_order": 315,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "phyllis-0612 & Codex",
+    "version": "1.0.0",
+    "homePage": "https://github.com/phyllis-0612/st-liuhen"
+}
