@@ -7,7 +7,7 @@ p.setDefaultTimeout(2500);let errors=[],sent=[],external=[];
 p.on('pageerror',e=>errors.push(e.message));
 const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:12px;font-family:sans-serif;background:#20282d;color:#ecebe2}.inline-drawer-header{display:flex;padding:12px;background:#36474b;border-radius:12px}#extensions_settings2{max-width:390px}span{align-self:center}</style><link rel="stylesheet" href="/style.css"><div id="extensions_settings2"></div><script>
 const events={};const eventSource={on:(name,f)=>(events[name]??=[]).push(f),emit:async(name,...args)=>{for(const f of events[name]||[])await f(...args)}};
-const ctx={chatId:'一个',eventSource,eventTypes:new Proxy({},{get:(_,k)=>k}),extensionSettings:{},extensionPrompts:{autoSummaryAdv_summary:{value:'结绳测试摘要'}},saveSettingsDebounced(){}};
+const ctx={chatId:'一个',eventSource,eventTypes:new Proxy({},{get:(_,k)=>k}),extensionSettings:{st_liuhen_v1:{input:4,read:0.2,output:20,usage:false}},extensionPrompts:{autoSummaryAdv_summary:{value:'结绳测试摘要'}},saveSettingsDebounced(){}};
 window.SillyTavern={getContext:()=>ctx};
 window.emit=eventSource.emit;window.ctx=ctx;
 window.go=async (i=0,opts={})=>{
@@ -39,7 +39,7 @@ if(u.pathname.endsWith('/generate')){
  if(d.fail)return route.fulfill({status:429,body:'rate limit'});
  const usage={prompt_tokens:51382,completion_tokens:14391};
  if(!d.missing)usage.prompt_tokens_details={cached_tokens:d.hit??0};
- const data={choices:[],usage};
+ const data=d.reply??{choices:[],usage};
  return route.fulfill({contentType:d.stream?'text/event-stream':'application/json',body:d.stream?'data: '+JSON.stringify(data)+'\n\ndata: [DONE]\n\n':JSON.stringify(data)});
 }
 return route.fulfill({status:404,body:''});
@@ -70,7 +70,44 @@ r=await turn(7,{type:'quiet'});assert.equal(sent.at(-1),r.body);
 r=await turn(8,{noevents:true});assert.equal(sent.at(-1),r.body);
 await opt('enabled').uncheck();r=await turn(9);assert.equal(sent.at(-1),r.body);
 await opt('enabled').check();await turn(10);await p.evaluate(async()=>{ctx.chatId='另一个';await emit('CHAT_CHANGED')});assert.equal(await id('history').innerText(),'');
-assert.equal(sent.length,11);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
-console.log('PASS browser · 375px · 11 requests, no retries, 0 external · modes, usage, 429, privacy, reset');
+assert.equal(sent.length,11);
+const other={model:'any-model:v3',custom_url:'https://example.org/chat/v2?key=privateKey'};
+await opt('mode').selectOption('read');
+r=await turn(11,other);
+assert.equal(sent.at(-1),r.body);assert.equal(await id('paid').textContent(),'—');
+const rate=k=>p.locator('[data-rate="'+k+'"]');
+await rate('input').fill('1');await rate('read').fill('0.1');await rate('output').fill('5');
+await id('unit').selectOption('CNY');
+await p.locator('[data-act=saveRates]').click();
+assert.equal(await id('paid').textContent(),'¥0.1233');
+await opt('usage').check();await turn(12,{...other,hit:10000});
+assert.match(JSON.parse(sent.at(-1)).custom_include_body,/include_usage/);
+assert.equal(await id('saved').textContent(),'¥0.0090');
+await turn(13,{...other,custom_url:'https://example.org/another'});
+assert.equal(await id('paid').textContent(),'—');assert.equal(await id('same').textContent(),'—');
+assert.equal(JSON.parse(sent.at(-1)).custom_include_body,'');
+await turn(14,{...other,model:'different'});assert.equal(await rate('input').inputValue(),'');
+await turn(15,{...other,custom_url:'https://example.org/chat/v2/'});
+assert.equal(await rate('input').inputValue(),'1');
+assert.equal(await opt('usage').isChecked(),true);
+assert.doesNotMatch(await p.evaluate(()=>JSON.stringify(ctx.extensionSettings)),/privateKey|example.org|any-model/);
+await turn(16,{chat_completion_source:'claude',custom_url:'',model:'future',reply:{usage:{input_tokens:100,cache_read_input_tokens:300,output_tokens:10}}});
+assert.equal(await id('pct').textContent(),'75.0%');assert.equal(await opt('usage').isVisible(),false);
+await turn(17,{chat_completion_source:'makersuite',custom_url:'',model:'gemini',reply:{usageMetadata:{promptTokenCount:500,cachedContentTokenCount:200,candidatesTokenCount:10}}});
+assert.equal(await id('pct').textContent(),'40.0%');
+await turn(18,{chat_completion_source:'another-source',model:'ds',reply:{usage:{prompt_tokens:600,prompt_cache_hit_tokens:300,completion_tokens:50}}});
+assert.equal(await id('pct').textContent(),'50.0%');
+await opt('mode').selectOption('late');
+const txt=await p.evaluate(async()=>{
+ const d={prompt:'原样发送',api_type:'generic',api_server:'http://localhost:1234',model:'example',stream:false};
+ await emit('GENERATION_STARTED','normal',{},false);
+ await emit('GENERATE_AFTER_DATA',d,false);
+ await (await fetch('/api/backends/text-completions/generate',{method:'POST',body:JSON.stringify(d)})).json();return JSON.stringify(d);
+});
+await p.waitForFunction(()=>document.querySelector('[data-id=model]').textContent.includes('example'));
+assert.equal(sent.at(-1),txt);assert.match(await id('action').textContent(),/文本补全/);
+await turn(20,other);await p.locator('[data-act=resetRates]').click();assert.equal(await id('paid').textContent(),'—');
+assert.equal(sent.length,21);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+console.log('PASS browser · 375px · 21 requests, no retries, 0 external · modes, usage, 429, privacy, reset');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

@@ -24,3 +24,7 @@
 #st-liuhen pre{font:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 #st-liuhen [data-id=history]{max-height:200px;overflow:auto}
 #st-liuhen [data-id=notice]{user-select:text}
+#st-liuhen .lh-rates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#st-liuhen [data-id=profile],#st-liuhen [data-id=rateNote]{color:var(--lh-leaf);font-weight:600}
+#st-liuhen .lh-row{border-bottom:1px solid var(--lh-rule);padding:5px 0}
+#st-liuhen input[data-rate]{font-size:16px!important}

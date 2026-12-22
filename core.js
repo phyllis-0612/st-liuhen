@@ -144,32 +144,98 @@ export function compare(a,b) {
     return {...diff,count,chars};
 }
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
+const amount=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0;
+const count=n=>valid(n)?n:null;
+const fields=o=>o?.usage??o?.usageMetadata??o?.usage_metadata??o?.message?.usage??o?.response?.usage??o?.data?.usage;
 export function parseUsage(obj){
-    const u=obj?.usage??obj?.usageMetadata??obj?.response?.usage;
+    const u=fields(obj);
     if(!u)return null;
-    const input=u.prompt_tokens??u.promptTokenCount??u.input_tokens;
-    const read=u.prompt_tokens_details?.cached_tokens??u.input_tokens_details?.cached_tokens??u.cachedContentTokenCount??u.cached_tokens;
-    const output=u.completion_tokens??u.output_tokens??(valid(u.candidatesTokenCount)?u.candidatesTokenCount+(u.thoughtsTokenCount||0):undefined);
+    const details=u.prompt_tokens_details??u.input_tokens_details??{};
+    const split=u.cache_creation;
+    const splitWrite=split&&[split.ephemeral_1h_input_tokens,split.ephemeral_5m_input_tokens].some(valid)
+        ?(split.ephemeral_1h_input_tokens??0)+(split.ephemeral_5m_input_tokens??0):undefined;
+    const nativeClaude=u.prompt_tokens==null&&valid(u.input_tokens)&&!u.input_tokens_details&&
+        (u.cache_read_input_tokens!=null||u.cache_creation_input_tokens!=null||split!=null);
+    // Anthropic excludes reads and writes from input_tokens. OpenAI-compatible
+    // prompt_tokens already contains them, including on translated Claude responses.
+    let input=u.prompt_tokens??u.promptTokenCount??u.prompt_token_count??u.input_tokens;
+    let read=details.cached_tokens??u.prompt_cache_hit_tokens??u.cache_read_input_tokens??
+        u.cachedContentTokenCount??u.cached_content_token_count??u.cached_tokens??u.cache_read_tokens;
+    const write=details.cache_write_tokens??u.cache_creation_input_tokens??splitWrite??u.cache_write_tokens;
+    if(nativeClaude)input+=(read??0)+(write??0);
+    if(input==null&&valid(u.prompt_cache_miss_tokens)&&valid(read))input=read+u.prompt_cache_miss_tokens;
     if(!valid(input)||!input)return null;
-    return {input,read:valid(read)&&read<=input?read:null,output:valid(output)?output:null};
+    const candidates=u.candidatesTokenCount??u.candidates_token_count;
+    const output=u.completion_tokens??u.output_tokens??(valid(candidates)?candidates+(u.thoughtsTokenCount??u.thoughts_token_count??0):null);
+    if(!valid(read)||read>input||valid(write)&&write+read>input)read=null;
+    if(write!=null&&(!valid(write)||write>input))read=null;
+    const result={input,read,output:count(output)};
+    if(valid(write)&&write<=input)result.write=write;
+    if(amount(u.cost)){
+        result.reported=u.cost;
+        if(['USD','CNY'].includes(u.currency))result.currency=u.currency;
+    }
+    return result;
 }
 export function cost(u,rates){
-    if(!u||u.read===null||!rates)return null;
-    const saved=u.read*(rates.input-rates.read)/1e6;
-    const total=u.output===null?null:((u.input-u.read)*rates.input+u.read*rates.read+u.output*rates.output)/1e6;
+    if(!u||!rates||!amount(rates.input)||!valid(u.read)||u.read>u.input)return null;
+    const write=u.write??0;
+    if((u.read&&!amount(rates.read))||(write&&!amount(rates.write))||write+u.read>u.input)return null;
+    const prompt=(u.input-u.read-write)*rates.input+u.read*(rates.read??0)+write*(rates.write??0);
+    const saved=(u.input*rates.input-prompt)/1e6;
+    const total=!valid(u.output)||!amount(rates.output)?null:(prompt+u.output*rates.output)/1e6;
     return {saved,total};
+}
+// Normalize the public route identity. Keep only a fingerprint, never persist URLs,
+// headers, query values, provider names or model identifiers in the rate table.
+export function route(body,providerId=''){
+    const text=typeof body.prompt==='string'&&!Array.isArray(body.messages);
+    const source=String(text?body.api_type||'text':body.chat_completion_source||'chat');
+    const model=String(body.model||body.azure_deployment_name||'').trim();
+    const url=text?body.api_server:body.custom_url||body.reverse_proxy||body.azure_base_url;
+    let endpoint='',host='',safe=true;
+    if(url){
+        try{
+            const u=new URL(url);
+            if(!/^https?:$/.test(u.protocol))throw Error();
+            host=u.host;
+            endpoint=u.origin+u.pathname.replace(/\/+$/,'');
+        }catch{safe=false}
+    }
+    const data=JSON.stringify([text,source,providerId,endpoint,model,body.azure_deployment_name,
+        body.vertexai_region,body.vertexai_express_project_id,body.provider,body.nanogpt_provider,
+        body.zai_endpoint,body.siliconflow_endpoint,body.minimax_endpoint,body.pollinations_endpoint]);
+    const key='lh-'+stamp(data)+'-'+stamp(Array.from(data).reverse().join(''));
+    return {key,source,model,host,text,custom:!text&&source==='custom',
+        canPrice:safe&&!!model&&(source!=='custom'||!!endpoint||!!providerId)};
+}
+export function usageOption(body,enabled){
+    if(!enabled||!body.stream||body.chat_completion_source!=='custom')return '';
+    if(body.stream_options!=null||String(body.custom_include_body??'').trim()||
+        /stream_options|include_usage/.test(String(body.custom_exclude_body??'')))return '保留自定义参数，未追加统计。';
+    body.custom_include_body='stream_options:\n  include_usage: true';
+    return '已请求流式统计。';
 }
 export async function watchUsage(response,onUsage){
     if(!response.ok||!response.body)return;
-    const copy=response.clone(),reader=copy.body.getReader(),decoder=new TextDecoder();
-    let buf='',sse=false,done=false,bytes=0;
+    const reader=response.clone().body.getReader(),decoder=new TextDecoder();
+    let buf='',stream=null,done=false,bytes=0,merged={};
+    const collect=o=>{
+        if(Array.isArray(o)){for(const part of o)collect(part);return}
+        const u=fields(o);
+        if(!u||typeof u!=='object')return;
+        // Cumulative usage can arrive in separate message_start and message_delta
+        // events. Merge by field, never add successive snapshots.
+        for(const [key,v] of Object.entries(u)){
+            if(v==null||['__proto__','constructor','prototype'].includes(key))continue;
+            merged[key]=typeof v==='object'?{...merged[key],...v}:v;
+        }
+    };
     const consume=line=>{
-        if(!line.startsWith('data:'))return;
-        sse=true;
-        const s=line.slice(5).trim();
+        const s=line.replace(/^data:\s*/,'').trim();
         if(s==='[DONE]'){done=true;return}
         if(!s.includes('usage'))return;
-        try{const usage=parseUsage(JSON.parse(s));if(usage)onUsage(usage)}catch{}
+        try{collect(JSON.parse(s))}catch{}
     };
     try{
         while(!done){
@@ -178,14 +244,17 @@ export async function watchUsage(response,onUsage){
             bytes+=r.value.byteLength;
             if(bytes>16*1024*1024)return;
             buf+=decoder.decode(r.value,{stream:true});
-            if(!sse&&buf.trimStart().startsWith('{'))continue;
+            if(stream===null&&buf.trimStart())stream=!/^[{\[]/.test(buf.trimStart());
+            if(!stream)continue;
             const lines=buf.split('\n');buf=lines.pop();
             for(const line of lines)consume(line.trimStart());
         }
         buf+=decoder.decode();
-        if(!sse&&buf.trimStart().startsWith('{')){
-            const u=parseUsage(JSON.parse(buf));if(u)onUsage(u);
-        }else if(buf)consume(buf.trimStart());
+        if(stream){if(buf)consume(buf.trimStart())}
+        else if(buf.trim()){
+            try{collect(JSON.parse(buf))}catch{for(const l of buf.split('\n'))consume(l)}
+        }
+        const usage=parseUsage({usage:merged});if(usage)onUsage(usage);
     }finally{
         reader.cancel().catch(()=>{});
     }
