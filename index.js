@@ -1,4 +1,4 @@
-import { compare, cost, injections, loreSnapshot, plan, snapshot, watchUsage, route, usageOption } from './core.js?v=1.1.0';
+import { compare, cost, diagnosticSources, injections, loreSnapshot, plan, snapshot, watchUsage, route, usageOption } from './core.js?v=1.2.0';
 
 const context = () => window.SillyTavern?.getContext?.();
 const KEY='st_liuhen_v1';
@@ -71,7 +71,7 @@ function plainSummary(){
     const r=latest;
     if(!r)return '当前聊天暂无记录';
     const d=r.diff,u=r.usage;
-    return ['留痕 1.1 · '+names[r.mode], '状态 '+r.status,
+    return ['留痕 1.2 · '+names[r.mode], '状态 '+r.status,
         '消息 '+r.size+' 条 · 常驻 '+r.fixed+' · 按需 '+r.live,
         d?'已比较的配置变化 '+(d.changes.join('、')||'无'):'首轮基线',
         d?'消息差异 '+d.kind+' · 相同可见前缀 '+d.chars+' 字符':'',
@@ -105,13 +105,23 @@ function render(){
     put('same',d?number(d.chars):'—');
     put('sim',r?.preview?number(r.preview.chars):'—');
     put('simtitle',r?.mode==='read'?'模拟后移':'原排列');
-    put('change',d?d.kind:'需要同一聊天的两条请求');
+    put('change',!d?'需要同一聊天的两条请求':d.local?'首处变化 · '+d.kind:'两轮消息相同');
+    $$('[data-id="location"]').hidden=!d?.local;
+    put('previous',d?.previous?'上一个相同位置 · '+d.previous:'');
+    for(const [i,key] of ['old','new'].entries()){
+        const side=d?.local?.[i];
+        const role=side?.role;
+        const name={system:'系统',user:'用户',assistant:'助手',developer:'开发者',tool:'工具',function:'函数'}[role];
+        put(key+'Role',name?name+' · '+role:role||'');
+        put(key+'Source',side?.source||'');
+    }
+    put('reason',d?.reason||'');
     put('conf',d?.changes.length?'配置变化 · '+d.changes.join('、'):'');
     put('world',r?'常驻 '+r.fixed+' · 按需 '+r.live+(r.knotted?' · 检测到结绳注入配置':''):'尚未读取世界书');
     put('action',r?.link.text?'文本补全 · 仅诊断':r?(r.mode==='read'?'模拟 · ':'本次 · ')+details(p):'');
-    put('interpret',d?(d.changes.length?'模型、工具或参数变化可能影响缓存，请先核对配置。':
-        d.kind.includes('system')?'先看下方差异。若按需条目在较早位置变化，可对比模拟结果。':
-        u?.read===0?'可见文字的相似度不等于实际命中。也请核对上游供应商、请求间隔和转换后的请求。':'字符统计不包含上游转换、工具声明和隐藏参数。'):'');
+    put('interpret',d?(d.changes.length?'配置也有变化，可能先于消息影响缓存。 ':'')+
+        (d.local?'这里标出两轮请求的首处差异。':'')+
+        (u?.read===0?'本轮回报读取 0 Token，请一并核对上游路由和请求间隔。':'实际缓存位置无法从字符数确定。'):'');
     const priv=$$('[data-id="private"]');priv.hidden=!d?.local;
     if(!priv.open||!d?.local){put('snippet','')}else showSnippet();
     $$('[data-act="copy"]').disabled=!r;
@@ -130,7 +140,8 @@ function render(){
 }
 function showSnippet(){
     const local=latest?.diff?.local;
-    put('snippet',local?local.map((s,i)=>(i?'本轮':'上轮')+' · '+s.source+'\n'+s.snippet).join('\n\n'):'');
+    put('snippet',local?local.map((s,i)=>[(i?'本轮':'上轮')+(s.role?' · '+s.role:'')+' · '+s.source,
+        s.snippet,s.direct&&s.after?'后接 · '+s.after:''].filter(Boolean).join('\n')).join('\n\n'):'');
 }
 function createPanel(){
     const host=document.querySelector('#extensions_settings2')||document.querySelector('#extensions_settings');
@@ -149,8 +160,16 @@ function createPanel(){
     <p data-id="stats"></p><p data-id="reported"></p><p data-id="why"></p></div>
     <div class="lh-card"><b>开头相同的可见文字</b>
     <div class="lh-metrics"><div>本轮排列 · 字符<strong data-id="same"></strong></div><div><span data-id="simtitle"></span> · 字符<strong data-id="sim"></strong></div></div>
-    <b data-id="change"></b><p data-id="conf"></p><p data-id="world"></p><p data-id="action"></p><p data-id="interpret"></p>
-    <details data-id="private" hidden><summary>本机查看差异 · 含聊天原文</summary><pre data-id="snippet"></pre></details>
+    <p data-id="conf"></p><b data-id="change"></b>
+    <div data-id="location" hidden>
+    <p data-id="previous"></p>
+    <div class="lh-source"><b>上轮</b><span data-id="oldRole"></span><strong data-id="oldSource"></strong></div>
+    <div class="lh-source"><b>本轮</b><span data-id="newRole"></span><strong data-id="newSource"></strong></div>
+    <p data-id="reason"></p>
+    <details data-id="private" hidden><summary>本机查看差异 · 含聊天原文</summary>
+    <p>【】标出首个不同字符。角色或结构变化时从段首展示。↵ 换行，· 空格。</p><pre data-id="snippet"></pre></details>
+    </div>
+    <p data-id="interpret"></p><p data-id="world"></p><p data-id="action"></p>
     </div>
     <details><summary>用量回传与费率</summary>
     <p data-id="profile"></p>
@@ -246,7 +265,8 @@ function prepare(body,ticket){
     link.label=title(site)+' · '+title(link.model||'未指定模型');
     const settings=profile(link),selectedMode=link.text?'read':mode(),optsMode=link.text?'read':selected();
     const payload=link.text?{model:body.model,messages:[{role:'user',content:body.prompt}]}:body;
-    const raw=snapshot(payload,entries,ext);
+    const sources=diagnosticSources(context(),payload.messages,link.text,entries,ext);
+    const raw=snapshot(payload,entries,ext,sources,link.text);
     const extras=[];
     const conflict=/\b(messages|prompt)\b/i.test(String(body.custom_include_body||''));
     const allow=!link.text&&ticket.match&&!conflict;
@@ -256,12 +276,12 @@ function prepare(body,ticket){
     if(conflict)extras.push('自定义参数可能覆盖消息，跳过重排。');
     if(entries.length&&!entries.some(e=>e.position===0||e.position===1))extras.push('深度或其他插入位原位保留。');
     if(body.custom_prompt_post_processing)extras.push('酒馆后处理可能改变实际顺序。');
-    const alternate=p.changed?snapshot({...body,messages:p.messages},entries,ext):raw;
+    const alternate=p.changed?snapshot({...body,messages:p.messages},entries,ext,sources):raw;
     const real=selectedMode==='read'?raw:alternate;
     const other=selectedMode==='read'?alternate:raw;
     const same=latest?.link.key===link.key;
     if(latest&&!same)extras.push('接口或模型已切换，重新建立对比基线。');
-    const diff=same?compare(previous,real):null,preview=same&&allow?compare(simulated,other):null;
+    const diff=same?compare(previous,real):null,preview=same&&allow?compare(simulated,other,false):null;
     const changed=selectedMode!=='read'&&p.changed;
     if(changed)body.messages=p.messages;
     const before=body.custom_include_body;

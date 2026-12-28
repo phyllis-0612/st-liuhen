@@ -15,6 +15,13 @@ window.go=async (i=0,opts={})=>{
  const entries=[e(1,'<常驻>城市雨季</常驻>',true),e(2,i%2?'<街道>西湖</街道>':'<天气>下雨</天气>',false),e(3,'<日记>春天</日记>',true)];
  const sys=content=>({role:'system',content});
  const chat=[sys('不变的设定'.repeat(3500)),sys(entries.map(x=>x.content).join('\\n')),sys('结绳测试摘要'),{role:'user',content:'你好'},{role:'assistant',content:'私密回复'},{role:'user',content:'第'+i+'轮'}];
+ if(opts.repro){
+   const intro='甲'.repeat(15322);
+   ctx.chat=[{mes:'一条私密的聊天记录'}];
+   entries.splice(0,entries.length,...Array.from({length:20},(_,i)=>e(i,'<设定>'+i+'</设定>',true)));
+   chat.splice(0,chat.length,sys(intro),...(opts.repro===1?[]:[sys(entries[16].content)]),{role:'user',content:ctx.chat[0].mes});
+   delete opts.repro;
+ }
  if(!opts.noevents){
  await emit('GENERATION_STARTED','normal',{},false);
  await emit('WORLD_INFO_ACTIVATED', entries);
@@ -107,7 +114,31 @@ const txt=await p.evaluate(async()=>{
 await p.waitForFunction(()=>document.querySelector('[data-id=model]').textContent.includes('example'));
 assert.equal(sent.at(-1),txt);assert.match(await id('action').textContent(),/文本补全/);
 await turn(20,other);await p.locator('[data-act=resetRates]').click();assert.equal(await id('paid').textContent(),'—');
-assert.equal(sent.length,21);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
-console.log('PASS browser · 375px · 21 requests, no retries, 0 external · modes, usage, 429, privacy, reset');
+await opt("usage").uncheck();
+await turn(21,{...other,repro:1});
+r=await turn(22,{...other,repro:2});
+assert.equal(sent.at(-1),r.body);
+assert.equal(await id('same').textContent(),'15,322');
+assert.match(await id('world').textContent(),/常驻 20 · 按需 0/);
+assert.match(await id('change').textContent(),/第 2 条 · 消息角色变动/);
+assert.equal(await id('oldRole').textContent(),'用户 · user');
+assert.equal(await id('newRole').textContent(),'系统 · system');
+assert.match(await id('oldSource').textContent(),/聊天记录 #0/);
+assert.match(await id('newSource').textContent(),/私密书名 #16 · 私密标题16 · 常驻/);
+assert.match(await id('reason').textContent(),/本轮第 3 条/);
+assert.equal(await id('snippet').textContent(),'');
+assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),375);
+if(process.env.LIUHEN_SCREENSHOT)await id('change').locator('..').screenshot({path:process.env.LIUHEN_SCREENSHOT+'.role.png'});
+await id('private').locator('summary').click();
+await p.waitForFunction(()=>document.querySelector('[data-id=snippet]').textContent.includes('【一】'));
+assert.match(await id('snippet').textContent(),/【<】设定/);
+await p.locator('[data-act=copy]').click();
+assert.match(await p.evaluate(()=>clip),/消息角色变动/);
+assert.doesNotMatch(await p.evaluate(()=>clip+JSON.stringify(ctx.extensionSettings)),/私密|设定>|聊天记录 #0/);
+await p.locator('[data-act=clear]').click();
+assert.equal(await id('location').isVisible(),false);
+assert.doesNotMatch(await p.locator('#st-liuhen').textContent(),/私密/);
+assert.equal(sent.length,23);assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+console.log('PASS browser · 375px · 23 requests, no retries, 0 external · modes, usage, 429, privacy, reset');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

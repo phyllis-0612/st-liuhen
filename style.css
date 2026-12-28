@@ -28,3 +28,9 @@
 #st-liuhen [data-id=profile],#st-liuhen [data-id=rateNote]{color:var(--lh-leaf);font-weight:600}
 #st-liuhen .lh-row{border-bottom:1px solid var(--lh-rule);padding:5px 0}
 #st-liuhen input[data-rate]{font-size:16px!important}
+#st-liuhen [data-id=location]{margin:6px 0 8px;user-select:text}
+#st-liuhen .lh-source{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;padding:7px 10px;border-left:3px solid var(--lh-rule);background:var(--lh-tint);margin:6px 0;border-radius:0 8px 8px 0}
+#st-liuhen .lh-source span{font-size:13px;opacity:.86}
+#st-liuhen .lh-source strong{grid-column:1/-1;font-weight:500}
+#st-liuhen .lh-source+.lh-source{border-color:var(--lh-leaf)}
+#st-liuhen .lh-source+.lh-source b{color:var(--lh-leaf)}

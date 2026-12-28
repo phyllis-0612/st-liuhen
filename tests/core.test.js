@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cost,compare,plan,snapshot,loreSnapshot,injections,parseUsage,watchUsage,route,usageOption} from '../core.js';
+import {cost,compare,diagnosticSources,plan,snapshot,loreSnapshot,injections,parseUsage,watchUsage,route,usageOption} from '../core.js';
 const sys=content=>({role:'system',content}),user=content=>({role:'user',content});
 const A='<常驻>天气</常驻>',B='<变化>下雨</变化>',C='<常驻>画室</常驻>',D='<变化>落雪</变化>';
 const helper=(content,constant,order,uid,position=0)=>({content,constant,order,uid,world:'test',position});
@@ -144,4 +144,87 @@ test('OpenRouter 回传费用与本地估算分列，缓存写入溢价纳入净
  assert.equal(cost(u,{...r,read:undefined}),null);
  assert.equal(cost({...u,read:0,write:0},{input:0,output:0}).total,0);
  assert.equal(cost({...u,read:0,write:200},r).saved,-0.0002);
+});
+
+test('角色先变，仍然给出消息序号、两轮条目与段首，保留相同字符数',()=>{
+ const prefix=sys('🐟'.repeat(15322));
+ const d=compare(snap([prefix,sys(A)]),snap([prefix,user(A)]));
+ assert.equal(d.chars,15322);assert.equal(d.count,1);
+ assert.match(d.kind,/第 2 条 · 消息角色变动/);
+ assert.deepEqual(d.local.map(s=>s.role),['system','user']);
+ assert.ok(d.local.every(s=>s.source.includes('test #1 · 常驻')&&s.snippet.startsWith('【<】')));
+ assert.match(d.reason,/正文相同/);assert.match(d.previous,/第 1 条/);
+ assert.doesNotMatch(d.kind,/test|天气/);
+});
+test('消息插入、裁剪、换序和重复的区分',()=>{
+ const x=snap([sys(A),user('聊天'),sys(C)]);
+ const y=snap([sys(A),sys(B),user('聊天'),sys(C)]);
+ const ins=compare(x,y);
+ assert.match(ins.local[1].source,/test #2 · 按需/);
+ assert.match(ins.previous,/test #1/);
+ assert.match(ins.reason,/第 3 条.*插入/);
+ assert.match(compare(y,x).reason,/第 3 条.*移除/);
+ assert.match(compare(x,snap([user('聊天'),sys(A),sys(C)])).reason,/顺序发生变化/);
+ assert.doesNotMatch(compare(x,snap([sys(A),sys(B),user('聊天'),user('聊天')])).reason,/插入/);
+});
+test('合并系统消息内的前后条目、插入移除和分隔符',()=>{
+ const x=snap([sys(A+'\n'+C)],loreSnapshot([fixed,tail]));
+ const y=snap([sys(A+'\n'+B+'\n'+C)]);
+ const d=compare(x,y);
+ assert.match(d.previous,/test #1/);assert.match(d.local[0].source,/test #3/);
+ assert.match(d.local[1].source,/test #2/);assert.match(d.local[1].after,/test #3/);
+ assert.match(d.reason,/插入/);assert.match(compare(y,x).reason,/移除/);
+ const br=compare(x,snap([sys(A+' '+C)]));
+ assert.match(br.local[0].source,/后接.*test #3/);assert.match(br.local[0].snippet,/【↵】/);
+ assert.match(br.local[1].snippet,/【·】/);
+});
+test('末尾增减和额外字段变动都能打开详情，未改变的消息不生成虚假差异',()=>{
+ const x=snap([sys(A)]),y=snap([sys(A),sys(B)]);
+ assert.equal(compare(x,x).local,null);
+ assert.equal(compare(x,y).local[0].source,'请求已结束');
+ assert.match(compare(y,x).local[0].source,/test #2/);
+ assert.match(compare(x,snap([{...sys(A),name:'secret'}])).kind,/附加字段/);
+ const mm=t=>snap([{role:'user',content:[{text:A},{type:'image_url',image_url:{url:t}}]}]);
+ const d=compare(mm('secret-url'),mm('secret-url-2'));
+ assert.match(d.kind,/结构变动/);assert.doesNotMatch(JSON.stringify(d),/secret-url/);
+ assert.match(d.local[0].source,/test #1/);
+});
+test('扩展、预设、角色卡和最近聊天按本轮内容单独匹配',()=>{
+ const ctx={chatCompletionSettings:{prompts:[{content:'固定预设',name:'文风'}]},characters:[{data:{description:'人物描述'}}],characterId:0,chat:[{mes:'不应记住'},{mes:'你好'}]};
+ const build=content=>{
+    const messages=[sys(content)];
+    const sources=diagnosticSources(ctx,messages);
+    assert.doesNotMatch(JSON.stringify(sources),/不应记住/);
+    return snapshot({messages},[],injections({autoSummaryAdv_summary:{value:'动态摘要'}}),sources);
+ };
+ const d=compare(build('固定预设'),build('你好'));
+ assert.equal(d.local[0].source,'预设 · 文风');assert.equal(d.local[1].source,'聊天记录 #1');
+ const e=compare(build('动态摘要'),build('人物描述'));
+ assert.equal(e.local[0].source,'结绳摘要');assert.match(e.local[1].source,/角色描述/);
+});
+test('未知和重复条目不强行归因，纯文本补全能定位内嵌世界书',()=>{
+ const e=loreSnapshot([fixed,{...fixed,uid:8}]);
+ const x=snapshot({messages:[user('开头'+A)]},e,[],[],true);
+ const y=snapshot({messages:[user('开头其他内容')]},[],[],[],true);
+ const d=compare(x,y);
+ assert.match(d.kind,/整段提示/);assert.match(d.local[0].source,/多个匹配.*#1.*#8/);
+ assert.match(d.local[1].source,/来源未确认/);
+ assert.equal(compare(x,y,false).chars,d.chars);
+});
+test('识别新聊天预设和简单名字替换，保留原始世界书',()=>{
+ const items=loreSnapshot([{...fixed,content:'{{char}}和{{user}}的设定'}]);
+ const ctx={name1:'甲',name2:'乙',chatCompletionSettings:{new_chat_prompt:'开启新聊天'}};
+ const sources=diagnosticSources(ctx,[],false,items,[]);
+ const build=s=>snapshot({messages:[sys(s)]},items,[],sources);
+ const d=compare(build('开启新聊天'),build('乙和甲的设定'));
+ assert.equal(d.local[0].source,'预设 · 新聊天');assert.match(d.local[1].source,/世界书 · test #1/);
+ assert.match(items[0].content,/{{char}}/);
+});
+test('同一条目内的首处变化按字符计数，跳过外层包装',()=>{
+ const build=value=>{
+    const content='🐟天气'+value;
+    return snap([sys('外层包装\n'+content)],loreSnapshot([{...fixed,content}]));
+ };
+ const d=compare(build('晴'),build('雨'));
+ assert.equal(d.chars,8);assert.match(d.reason,/第 4 个字符/);
 });
