@@ -1,4 +1,4 @@
-# 留痕 1.2.0 · 通用版
+# 留痕 1.3.0 · 通用版
 
 SillyTavern 前端扩展。通过酒馆标准请求事件比较提示词、定位世界书变化和统计缓存。聊天补全不限制站点和模型名，文本补全支持只读对比。无需配置新密钥，无需安装服务端插件。默认仅诊断，流式用量补充默认关闭。
 
@@ -66,3 +66,9 @@ https://github.com/phyllis-0612/st-liuhen
 - Node.js 20+ 运行 npm test。核心测试无需安装依赖。
 - 浏览器模拟测试为 tests/browser.cjs，需测试环境提供 playwright-core 和 Chromium。设置 CHROMIUM_PATH 指向测试浏览器后运行 node tests/browser.cjs。所有请求在测试进程内拦截并模拟，无真实 API 请求。
 - [酒馆世界书](https://docs.sillytavern.app/usage/core-concepts/worldinfo/) · [酒馆前端扩展](https://docs.sillytavern.app/for-contributors/writing-extensions/) · [Claude 缓存](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) · [DeepSeek 缓存](https://api-docs.deepseek.com/guides/kv_cache/) · [Gemini 缓存规则](https://ai.google.dev/gemini-api/docs/caching)
+
+## 1.3 生成监测
+
+在留痕里查看「生成监测」和「本次会话 · 最近 20 次」。沿用原有回包副本，无额外请求，不记录回复原文或思考内容。总耗时从发起 fetch 到读完，首字从发起到首个可辨认的流式正文片段。正文速度用正文 Token 除以首末正文片段的时间差，短回复、缓冲或内嵌思考标签会影响估算。非流式无法测首字，只有一包正文无法测速。用量缺失时保留未知，兼容接口按输出总量减明示推理量估算正文，工具调用等可能计入。
+
+在当前历史中取同接口、同请求模型、同流式设置此前最多 10 次已完成且有正文的记录。至少 3 次后显示总耗时中位数，本轮不超过一半时标记「明显偏快」。比较时请同时核对篇幅、缓存和思考设置。回报模型名由上游提供，可能被改写或省略，不能据此判断内容路由。

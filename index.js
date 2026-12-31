@@ -1,4 +1,4 @@
-import { compare, cost, diagnosticSources, injections, loreSnapshot, plan, snapshot, watchUsage, route, usageOption } from './core.js?v=1.2.0';
+import { monitor, compare, cost, diagnosticSources, injections, loreSnapshot, plan, snapshot, watchUsage, route, usageOption } from './core.js?v=1.3.0';
 
 const context = () => window.SillyTavern?.getContext?.();
 const KEY='st_liuhen_v1';
@@ -71,7 +71,7 @@ function plainSummary(){
     const r=latest;
     if(!r)return '当前聊天暂无记录';
     const d=r.diff,u=r.usage;
-    return ['留痕 1.2 · '+names[r.mode], '状态 '+r.status,
+    return ['留痕 1.3 · '+names[r.mode], '状态 '+r.status,
         '消息 '+r.size+' 条 · 常驻 '+r.fixed+' · 按需 '+r.live,
         d?'已比较的配置变化 '+(d.changes.join('、')||'无'):'首轮基线',
         d?'消息差异 '+d.kind+' · 相同可见前缀 '+d.chars+' 字符':'',
@@ -125,6 +125,7 @@ function render(){
     const priv=$$('[data-id="private"]');priv.hidden=!d?.local;
     if(!priv.open||!d?.local){put('snippet','')}else showSnippet();
     $$('[data-act="copy"]').disabled=!r;
+    put("monitor",monitor(r,log.slice(1)));
     const list=$$('[data-id="history"]');list.replaceChildren();
     const billed=log.filter(t=>t.bill!=null);
     const savings=['USD','CNY'].map(unit=>{
@@ -132,9 +133,11 @@ function render(){
         return rows.length?money(rows.reduce((s,t)=>s+t.bill.saved,0),unit):'';
     }).filter(Boolean);
     put('sum','最近 '+log.length+' 次 · 可估算 '+billed.length+' 次 · 估省 '+(savings.join(' / ')||'—'));
-    for(const row of log){
+    for(const [i,row] of log.entries()){
         const line=document.createElement('div');line.className='lh-row';
         line.textContent=[row.time,row.link.label,names[row.mode],row.status,pct(row.usage),money(row.bill?.saved,row.rates?.unit)].join('  ·  ');
+        const info=document.createElement("div");info.style.cssText="white-space:pre-line;overflow-wrap:anywhere";
+        info.textContent=monitor(row,log.slice(i+1));line.append(info);
         list.append(line);
     }
 }
@@ -184,6 +187,7 @@ function createPanel(){
     <div class="lh-line"><button type="button" data-act="saveRates">保存并重算</button><button type="button" data-act="resetRates">清除单价</button></div>
     <p>按最后一次请求绑定，切站或换模型后请先发一条消息。缓存读写单价为完整单价。缺少必要数据时不估价。</p>
     </div><p data-id="rateNote" role="status"></p></div></details>
+    <details open><summary>生成监测</summary><div data-id="monitor" style="white-space:pre-line;overflow-wrap:anywhere"></div><p>首字从发送到首段正文，速度按首末正文包估算。非流式或缓冲会限制测速。耗时受篇幅影响，回报名称和速度均不能证明换模。</p></details>
     <details><summary>本次会话 · 最近 20 次</summary><p data-id="sum"></p><div data-id="history"></div></details>
     <div class="lh-line"><button type="button" data-act="copy">复制脱敏摘要</button><button type="button" data-act="clear">清空记录</button></div>
     <p data-id="notice" role="status"></p>
@@ -316,6 +320,7 @@ function observe(){
                         previous=entry.real;simulated=entry.other;latest=entry.r;
                         log.unshift(latest);if(log.length>20)log.pop();
                         if(log[1]){log[1].diff=null;log[1].preview=null}
+                        latest.stats={stream:!!body.stream};
                         task={row:latest,id:epoch,init:patched};
                         $$('[data-id="private"]').open=false;put('notice','');render();
                     }
@@ -324,6 +329,7 @@ function observe(){
         }catch{if(root)put('notice','分析异常，未完成的处理会跳过。')}
         // Return the original promise and never retry or consume the original body.
         if(!task)return next.apply(this,arguments);
+        task.row.stats.start=performance.now();
         const promise=next.call(this,input,task.init);
         {
             const {row,id}=task;
@@ -332,8 +338,8 @@ function observe(){
                 if(!response.ok){row.status='HTTP '+response.status;update();return}
                 row.status='读取中';
                 try{
-                    await watchUsage(response,u=>{row.usage=u;row.bill=cost(u,row.rates)});
-                    row.status='已完成';
+                    await watchUsage(response,u=>{row.usage=u;row.bill=cost(u,row.rates)},row.stats);
+                    row.status=row.stats.error?"回包错误":"已完成";
                 }catch{row.status='统计中断'}
                 update();
             },()=>{row.status='请求中止';update()}).catch(()=>{});

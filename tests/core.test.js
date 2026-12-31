@@ -228,3 +228,35 @@ test('同一条目内的首处变化按字符计数，跳过外层包装',()=>{
  const d=compare(build('晴'),build('雨'));
  assert.equal(d.chars,8);assert.match(d.reason,/第 4 个字符/);
 });
+
+import {observePart,finishStats,monitor} from '../core.js';
+test('Gemini 思考不触发首字，正文独立测速',()=>{
+ const s={start:100};
+ const chunk=thought=>({modelVersion:'neon',candidates:[{content:{parts:[{text:'secret',thought}]}}]});
+ observePart(s,chunk(true),true,110);
+ assert.equal(s.first,undefined);
+ observePart(s,chunk(false),true,20100);
+ observePart(s,chunk(false),true,40100);
+ finishStats(s,{candidatesTokenCount:400,thoughtsTokenCount:200},40200);
+ assert.equal(s.first,20000);assert.equal(s.rate,20);assert.equal(s.reason,200);
+ assert.equal(s.model,'neon');assert.doesNotMatch(JSON.stringify(s),/secret/);
+});
+test('兼容流式事件不消费原回包，分离推理和输出',async()=>{
+ const raw=[{choices:[{delta:{reasoning_content:'thinking'}}]},{model:'alt',choices:[{delta:{content:'正文'}}]},
+ {usage:{completion_tokens:300,completion_tokens_details:{reasoning_tokens:100}}}].map(o=>'data: '+JSON.stringify(o)+'\n\n').join('')+'data: [DONE]\n';
+ const res=new Response(raw),s={start:performance.now()};
+ await watchUsage(res,()=>{},s);
+ assert.equal(await res.text(),raw);assert.equal(s.model,'alt');assert.equal(s.body,200);assert.equal(s.reason,100);
+ assert.ok(s.first>=0);assert.equal(s.rate,undefined);
+});
+test('非流式不推测首字或缺失的思考量',async()=>{
+ const s={start:performance.now()};
+ await watchUsage(new Response(JSON.stringify({choices:[{message:{content:'hi'}}],usage:{completion_tokens:99}})),()=>{},s);
+ assert.equal(s.first,undefined);assert.equal(s.reason,undefined);assert.equal(s.combined,99);
+});
+test('120 秒到 40 秒，对比排除其他线路、中止和非流式',()=>{
+ const row=(total,key='a',stream=true,status='已完成')=>({link:{key},stats:{text:true,total,stream},status});
+ const old=[row(1,'b'),row(1,'a',false),row(1,'a',true,'统计中断'),row(110000),row(120000)];
+ assert.doesNotMatch(monitor(row(40000),old),/明显偏快/);
+ assert.match(monitor(row(40000),[...old,row(130000)]),/120.0 秒.*33%.*明显偏快/);
+});

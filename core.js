@@ -330,12 +330,13 @@ export function usageOption(body,enabled){
     body.custom_include_body='stream_options:\n  include_usage: true';
     return '已请求流式统计。';
 }
-export async function watchUsage(response,onUsage){
+export async function watchUsage(response,onUsage,stats){
     if(!response.ok||!response.body)return;
     const reader=response.clone().body.getReader(),decoder=new TextDecoder();
     let buf='',stream=null,done=false,bytes=0,merged={};
     const collect=o=>{
         if(Array.isArray(o)){for(const part of o)collect(part);return}
+        if(stats)observePart(stats,o,stream);
         const u=fields(o);
         if(!u||typeof u!=='object')return;
         // Cumulative usage can arrive in separate message_start and message_delta
@@ -348,7 +349,7 @@ export async function watchUsage(response,onUsage){
     const consume=line=>{
         const s=line.replace(/^data:\s*/,'').trim();
         if(s==='[DONE]'){done=true;return}
-        if(!s.includes('usage'))return;
+        if(!stats&&!s.includes('usage'))return;
         try{collect(JSON.parse(s))}catch{}
     };
     try{
@@ -356,7 +357,7 @@ export async function watchUsage(response,onUsage){
             const r=await reader.read();
             if(r.done)break;
             bytes+=r.value.byteLength;
-            if(bytes>16*1024*1024)return;
+            if(bytes>16*1024*1024)throw Error("size");
             buf+=decoder.decode(r.value,{stream:true});
             if(stream===null&&buf.trimStart())stream=!/^[{\[]/.test(buf.trimStart());
             if(!stream)continue;
@@ -368,8 +369,68 @@ export async function watchUsage(response,onUsage){
         else if(buf.trim()){
             try{collect(JSON.parse(buf))}catch{for(const l of buf.split('\n'))consume(l)}
         }
+        if(stats)finishStats(stats,merged);
         const usage=parseUsage({usage:merged});if(usage)onUsage(usage);
     }finally{
         reader.cancel().catch(()=>{});
     }
+}
+
+// Keep timing and counts only. Server-side buffering is visible as client latency.
+export function observePart(s,o,stream,now=performance.now()){
+    if(!o || typeof o!=='object')return;
+    const model=o.modelVersion??o.model_version??o.response?.model??o.message?.model??o.model;
+    if(typeof model==='string'&&model.trim())s.model=model.trim().slice(0,160);
+    if(o.error||o.type==='error')s.error=true;
+    const choice=o.choices?.[0], delta=choice?.delta??choice?.message;
+    const parts=o.candidates?.[0]?.content?.parts;
+    const value=delta?.content??choice?.text??(o.type==='response.output_text.delta'?o.delta:
+        o.delta?.type==='text_delta'?o.delta.text:o.content_block?.text);
+    const visible=v=>typeof v==='string'&&v.length>0;
+    const hasText=visible(value)||[parts,value,o.content].some(a=>Array.isArray(a)&&
+        a.some(p=>!p?.thought&&(!p?.type||['text','output_text'].includes(p.type))&&visible(p?.text)));
+    if(!hasText)return;
+    s.text=true;
+    if(stream){
+        s.first??=now-s.start;
+        s.last=now-s.start;
+    }
+}
+export function finishStats(s,u,now=performance.now()){
+    s.total=now-s.start;
+    const reasoning=u.thoughtsTokenCount??u.thoughts_token_count??
+        u.completion_tokens_details?.reasoning_tokens??u.output_tokens_details?.reasoning_tokens??u.reasoning_tokens;
+    const candidates=u.candidatesTokenCount??u.candidates_token_count;
+    const output=u.completion_tokens??u.output_tokens;
+    if(valid(reasoning))s.reason=reasoning;
+    if(valid(candidates))s.body=candidates;
+    else if(valid(output)){
+        if(valid(reasoning)&&reasoning<=output)s.body=output-reasoning;
+        else s.combined=output;
+    }
+    if(s.last>s.first&&s.body>0)s.rate=s.body*1000/(s.last-s.first);
+}
+const seconds=n=>(n/1000).toFixed(1)+' 秒';
+export function monitor(row,older=[]){
+    const s=row?.stats;
+    if(!s)return '等待本次聊天的下一轮生成';
+    const lines=['请求 '+(row.link.model||'未指定')+' → 回报 '+(s.model||'未返回')];
+    if(s.total==null)return [...lines,row.status].join('\n');
+    lines.push('总耗时 '+seconds(s.total)+' · 首字 '+(s.first==null?'不可测':seconds(s.first)),
+        '思考 '+(s.reason??'未返回')+' · 正文 '+(s.body??'未拆分')+
+        (s.combined!=null?' · 输出合计 '+s.combined:'')+' Token',
+        '正文速度 '+(s.rate? '约 '+s.rate.toFixed(1)+' Token/s':'不可测'));
+    if(s.model&&row.link.model&&s.model!==row.link.model)lines.push('回报名称不同，可能是别名或版本差异');
+    if(s.text&&!s.error){
+        const times=older.filter(r=>r.link.key===row.link.key&&r.stats?.stream===s.stream&&
+            r.stats.text&&!r.stats.error&&r.status==='已完成'&&r.stats.total>0)
+            .slice(0,10).map(r=>r.stats.total).sort((a,b)=>a-b);
+        const n=times.length;
+        if(n>=3){
+            const median=(times[Math.floor((n-1)/2)]+times[Math.floor(n/2)])/2;
+            lines.push('此前 '+n+' 轮中位 '+seconds(median)+' · 本轮为中位数的 '+Math.round(100*s.total/median)+'%'+
+                (s.total<=median/2?' · 明显偏快':''));
+        }else lines.push('同接口、请求模型和流式设置满 3 轮有效记录后对比');
+    }
+    return lines.join('\n');
 }
